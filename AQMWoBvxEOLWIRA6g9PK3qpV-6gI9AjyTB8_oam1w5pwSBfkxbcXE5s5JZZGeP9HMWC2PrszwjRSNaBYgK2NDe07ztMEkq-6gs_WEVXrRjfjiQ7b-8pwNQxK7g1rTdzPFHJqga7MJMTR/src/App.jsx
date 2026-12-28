@@ -43,6 +43,68 @@ function alertsForDay(alerts,date){
     return date>=start&&(!end||date<=end)
   })
 }
+function alertShortLabel(event='Weather alert'){
+  const e=String(event).trim()
+  const labels=[
+    [/severe thunderstorm/i,'Severe storm'],[/tornado/i,'Tornado'],[/flash flood/i,'Flash flood'],
+    [/winter storm/i,'Winter storm'],[/winter weather/i,'Winter advisory'],[/ice storm/i,'Ice storm'],
+    [/freezing rain/i,'Freezing rain'],[/high wind/i,'High wind'],[/wind chill/i,'Wind chill'],
+    [/excessive heat/i,'Extreme heat'],[/heat/i,'Heat advisory'],[/dense fog/i,'Dense fog'],
+    [/flood/i,'Flood alert'],[/wind/i,'Wind advisory'],[/freeze/i,'Freeze'],[/frost/i,'Frost'],
+    [/snow/i,'Snow alert'],[/thunderstorm/i,'Storm alert']
+  ]
+  const found=labels.find(([pattern])=>pattern.test(e))
+  return found?found[1]:e.replace(/\s+(Advisory|Warning|Watch|Statement)$/i,'')
+}
+function alertsForHour(alerts,time){
+  const hourKey=time.slice(0,13)
+  return (alerts??[]).filter((a)=>{
+    const start=(a.onset||'').slice(0,16)
+    if(!start)return false
+    const end=(a.ends||'').slice(0,16)||`${start.slice(0,10)}T23:59`
+    return start.slice(0,13)<=hourKey&&end>`${hourKey}:00`
+  })
+}
+function hourWarnings(hour,alerts){
+  const warnings=[]
+  const severityRank={Extreme:0,Severe:1,Moderate:2,Minor:3,Unknown:4}
+  alertsForHour(alerts,hour.time)
+    .slice()
+    .sort((a,b)=>(severityRank[a.severity]??4)-(severityRank[b.severity]??4))
+    .forEach((a)=>{
+      const event=a.event||'Weather alert'
+      const danger=/warning/i.test(event)||['Extreme','Severe'].includes(a.severity)
+      warnings.push({label:alertShortLabel(event),title:event,level:danger?'danger':'advisory',priority:0})
+    })
+  const add=(label,level='advisory')=>warnings.push({label,title:label,level,priority:1})
+  const code=hour.weatherCode
+  if([96,99].includes(code))add('Hail storm','danger')
+  else if(code===95)add('Thunderstorm','danger')
+  if([66,67].includes(code))add('Freezing rain','danger')
+  else if([56,57].includes(code))add('Freezing drizzle')
+  if([75,86].includes(code))add('Heavy snow')
+  if([65,82].includes(code)||(hour.precipIn??0)>=0.25)add('Heavy rain',(hour.precipIn??0)>=0.5?'danger':'advisory')
+  if([45,48].includes(code))add('Low visibility')
+  if((hour.windGustMph??0)>=50||(hour.windMph??0)>=40)add('Damaging wind','danger')
+  else if((hour.windGustMph??0)>=40||(hour.windMph??0)>=30)add('High wind')
+  const feels=hour.feelsLikeF??hour.tempF
+  if(feels!=null&&feels>=105)add('Extreme heat','danger')
+  else if(feels!=null&&feels>=95)add('Heat advisory')
+  if(feels!=null&&feels<=-15)add('Dangerous cold','danger')
+  else if(feels!=null&&feels<=0)add('Bitter cold')
+  if((hour.uv??0)>=11)add('Extreme UV','danger')
+  else if((hour.uv??0)>=8)add('High UV')
+  const levelRank={danger:0,advisory:1}
+  const seen=new Set()
+  return warnings
+    .sort((a,b)=>levelRank[a.level]-levelRank[b.level]||a.priority-b.priority)
+    .filter((w)=>{
+      const key=w.label.toLowerCase()
+      if(seen.has(key))return false
+      seen.add(key)
+      return true
+    })
+}
 function comfortFor(feels){ if(feels<20)return'Very cold'; if(feels<40)return'Cold'; if(feels<55)return'Cool'; if(feels<70)return'Comfortable'; if(feels<85)return'Warm'; return'Hot' }
 const TEMP_STOPS=[[32,'#7dd3fc'],[40,'#2dd4bf'],[50,'#4ade80'],[60,'#a3e635'],[70,'#facc15'],[85,'#fb923c'],[95,'#f4511e'],[100,'#dc2626']]
 function tempColor(t){
@@ -298,6 +360,7 @@ function WindCompass({deg}){
 function DayDetail({day,index,placeName,hours,alerts,nowTime,prevDay,nextDay,onBack,onSelect}){
   const warnings=warningsFor(day)
   const dayAlerts=alertsForDay(alerts,day.date)
+  const hoursHaveWarnings=hours.some((h)=>hourWarnings(h,alerts).length>0)
   const peak=hours.reduce((best,h)=>(h.precipProb??0)>(best?.precipProb??-1)?h:best,hours[0])
   const daylightMins=day.sunrise&&day.sunset?minutesOf(day.sunset)-minutesOf(day.sunrise):null
   const moon=moonInfo(`${day.date}T12:00`)
@@ -343,15 +406,16 @@ function DayDetail({day,index,placeName,hours,alerts,nowTime,prevDay,nextDay,onB
       <section className="wx-rise section" style={{animationDelay:'0.08s'}}>
         <div className="section-head">
           <h2>Hour by Hour</h2>
-          <span className="section-note">{dayLabel(day.date)} {dateLabel(day.date)}</span>
+          <span className="section-note">{dayLabel(day.date)} {dateLabel(day.date)}{hoursHaveWarnings?' · ⚠ = advisory/hazard':''}</span>
         </div>
         <div className="panel hourly-panel">
           <div className="hourly-scroll">
             <div className="hourly-row">
               {hours.map((h)=>{
                 const isNow=nowTime&&h.time.slice(0,13)===nowTime.slice(0,13)
+                const warnings=hourWarnings(h,alerts)
                 return (
-                  <div key={h.time} className={`hour-card${isNow?' hour-now':''}`}>
+                  <div key={h.time} className={`hour-card${isNow?' hour-now':''}${warnings.length?' has-warning':''}${warnings[0]?.level==='danger'?' warning-danger':''}`}>
                     <span className="hour-time">{isNow?'Now':hourLabel(h.time)}</span>
                     <WeatherIcon code={h.weatherCode} isDay={h.isDay} size={64}/>
                     <span className="hour-condition">{labelFor(h.weatherCode)}</span>
@@ -364,6 +428,11 @@ function DayDetail({day,index,placeName,hours,alerts,nowTime,prevDay,nextDay,onB
                       </span>
                       <span className="hour-precip-note">{h.windMph!=null?`≋ ${Math.round(h.windMph)} mph`:' '}</span>
                     </div>
+                    {hoursHaveWarnings && (
+                      <div className="hour-warning-slot">
+                        {warnings.length>0 && <span className={`hour-warning${warnings[0].level==='danger'?' is-danger':''}`} role="note" title={warnings.map((w)=>w.title).join(', ')} aria-label={`Warning: ${warnings.map((w)=>w.title).join(', ')}`}>⚠ {warnings[0].label}{warnings.length>1?` +${warnings.length-1}`:''}</span>}
+                      </div>
+                    )}
                   </div>
                 )
               })}
@@ -417,8 +486,12 @@ async function fetchWeather(place){
   let start=wx.hourly.time.findIndex((t)=>t.slice(0,13)===hourKey)
   if(start<0)start=0
   const hourly=wx.hourly.time.slice(start,start+24).map((time,i)=>({
-    time, tempF:wx.hourly.temperature_2m[start+i], precipProb:wx.hourly.precipitation_probability?.[start+i]??0,
-    weatherCode:wx.hourly.weather_code[start+i], isDay:wx.hourly.is_day[start+i]===1
+    time, tempF:wx.hourly.temperature_2m[start+i],
+    feelsLikeF:wx.hourly.apparent_temperature?.[start+i]??wx.hourly.temperature_2m[start+i],
+    precipProb:wx.hourly.precipitation_probability?.[start+i]??0, precipIn:wx.hourly.precipitation?.[start+i]??0,
+    weatherCode:wx.hourly.weather_code[start+i], isDay:wx.hourly.is_day[start+i]===1,
+    uv:wx.hourly.uv_index?.[start+i]??null,
+    windMph:wx.hourly.wind_speed_10m?.[start+i]??null, windGustMph:wx.hourly.wind_gusts_10m?.[start+i]??null
   }))
   const dayHours={}
   wx.hourly.time.forEach((time,i)=>{
@@ -511,6 +584,7 @@ export default function App(){
   const temps=hourly.map((h)=>h.tempF)
   const minTemp=temps.length?Math.min(...temps):0, maxTemp=temps.length?Math.max(...temps):1
   const maxPrecip=Math.max(...hourly.map((h)=>h.precipProb??0),0)
+  const hourlyHasWarnings=hourly.some((h)=>hourWarnings(h,data?.alerts).length>0)
   const peakPrecip=hourly.reduce((best,h)=>(h.precipProb??0)>(best?.precipProb??-1)?h:best,hourly[0])
   const daily=data?.daily??[]
   const selectedIndex=daily.findIndex((d)=>d.date===selectedDate)
@@ -602,7 +676,7 @@ export default function App(){
             <section className="wx-rise section" style={{animationDelay:'0.08s'}}>
               <div className="section-head">
                 <h2>Hourly</h2>
-                <span className="section-note">{round(minTemp)}°–{round(maxTemp)}° · {maxPrecip>0?`precipitation peaks at ${round(maxPrecip)}%`:'dry'}</span>
+                <span className="section-note">{round(minTemp)}°–{round(maxTemp)}° · {maxPrecip>0?`precipitation peaks at ${round(maxPrecip)}%`:'dry'}{hourlyHasWarnings?' · ⚠ = advisory/hazard':''}</span>
               </div>
               <div className="panel hourly-panel">
                 <div className="hourly-scroll">
@@ -611,8 +685,9 @@ export default function App(){
                       const precip=Math.round(h.precipProb??0)
                       const peak=precip>0&&precip===Math.round(maxPrecip)
                       const tempPct=maxTemp>minTemp?((h.tempF-minTemp)/(maxTemp-minTemp))*100:50
+                      const warnings=hourWarnings(h,data.alerts)
                       return (
-                        <div key={h.time} className={`hour-card${i===0?' hour-now':''}`}>
+                        <div key={h.time} className={`hour-card${i===0?' hour-now':''}${warnings.length?' has-warning':''}${warnings[0]?.level==='danger'?' warning-danger':''}`}>
                           <span className="hour-time">{hourLabel(h.time)}</span>
                           <WeatherIcon code={h.weatherCode} isDay={h.isDay} size={64}/>
                           <span className="hour-condition">{labelFor(h.weatherCode)}</span>
@@ -630,6 +705,11 @@ export default function App(){
                             </span>
                             <span className={`hour-precip-note${peak?' is-peak':''}`}>{peak?'Peak':precip===0?'Dry':' '}</span>
                           </div>
+                          {hourlyHasWarnings && (
+                            <div className="hour-warning-slot">
+                              {warnings.length>0 && <span className={`hour-warning${warnings[0].level==='danger'?' is-danger':''}`} role="note" title={warnings.map((w)=>w.title).join(', ')} aria-label={`Warning: ${warnings.map((w)=>w.title).join(', ')}`}>⚠ {warnings[0].label}{warnings.length>1?` +${warnings.length-1}`:''}</span>}
+                            </div>
+                          )}
                         </div>
                       )
                     })}
@@ -669,7 +749,7 @@ export default function App(){
                   const warnings=warningsFor(d)
                   const dayAlerts=alertsForDay(data.alerts,d.date)
                   return (
-                    <button key={d.date} type="button" className={`daily-row daily-button${i>0?' daily-border':''}`} onClick={()=>openDay(d.date)} aria-label={`${i===0?'Today':dayLabel(d.date)} ${dateLabel(d.date)} details`}>
+                    <button key={d.date} type="button" className="daily-row daily-button" onClick={()=>openDay(d.date)} aria-label={`${i===0?'Today':dayLabel(d.date)} ${dateLabel(d.date)} details`}>
                       <div className="daily-main">
                         <div className="daily-day">
                           <p>{i===0?'Today':dayLabel(d.date)}</p>

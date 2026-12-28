@@ -258,3 +258,18 @@ a{color:inherit}
   .daily-temps{font-size:20px}
   .section-note{font-size:14px}
 }
+
+/* Borderless hourly tiles, hour warnings, borderless daily rows */
+.hourly-panel{margin-top:8px;padding:0;border:none;border-radius:0;background:transparent;backdrop-filter:none}
+.hourly-scroll{margin:0 -16px;padding:4px 16px 10px}
+@media(min-width:640px){
+  .hourly-scroll{margin-left:-24px;margin-right:-24px;padding-left:24px;padding-right:24px}
+}
+.hour-card.has-warning{border-color:rgba(245,158,11,.8);box-shadow:0 0 0 1px rgba(245,158,11,.35),0 10px 26px rgba(245,158,11,.14)}
+.hour-card.warning-danger{border-color:rgba(248,113,113,.85);box-shadow:0 0 0 1px rgba(248,113,113,.4),0 10px 26px rgba(248,113,113,.16)}
+.hour-warning-slot{min-height:28px;width:100%;display:flex;align-items:flex-start;justify-content:center;margin-top:8px}
+.hour-warning{display:inline-flex;align-items:center;justify-content:center;gap:3px;max-width:100%;padding:3px 7px;border-radius:999px;border:1px solid rgba(245,158,11,.7);background:rgba(245,158,11,.18);color:#fde68a;font-size:10px;font-weight:700;line-height:1.15;text-align:center}
+.hour-warning.is-danger{border-color:rgba(248,113,113,.8);background:rgba(220,38,38,.22);color:#fecaca}
+.daily-row{padding:16px 0}
+.daily-border,.daily-button.daily-border{border-top:none}
+
