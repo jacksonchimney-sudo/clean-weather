@@ -24,6 +24,25 @@ function timeLabel(iso){ if(!iso)return'—'; const h=Number(iso.slice(11,13)); 
 const minutesOf=(iso)=>Number(iso.slice(11,13))*60+Number(iso.slice(14,16))
 function dayLabel(date){ const [y,m,d]=date.split('-').map(Number); return new Date(y,m-1,d).toLocaleDateString(undefined,{weekday:'short'}) }
 function dateLabel(date){ const [y,m,d]=date.split('-').map(Number); return new Date(y,m-1,d).toLocaleDateString(undefined,{month:'short',day:'numeric'}) }
+function fullDayLabel(date){ const [y,m,d]=date.split('-').map(Number); return new Date(y,m-1,d).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'}) }
+function warningsFor(day){
+  const w=[]
+  if([95,96,99].includes(day.weatherCode))w.push('Thunderstorms')
+  if([75,86].includes(day.weatherCode))w.push('Heavy snow')
+  if([65,82].includes(day.weatherCode))w.push('Heavy rain')
+  if((day.lowF??99)<=32&&(day.precipProbMax??0)>=40&&day.precipKind==='rain')w.push('Freezing precipitation')
+  if((day.windGustMph??0)>=40||(day.windMaxMph??0)>=30)w.push('High wind')
+  if((day.highF??0)>=95)w.push('Extreme heat')
+  if((day.lowF??99)<=0)w.push('Bitter cold')
+  return w
+}
+function alertsForDay(alerts,date){
+  return (alerts??[]).filter((a)=>{
+    const start=(a.onset||'').slice(0,10), end=(a.ends||'').slice(0,10)
+    if(!start)return false
+    return date>=start&&(!end||date<=end)
+  })
+}
 function comfortFor(feels){ if(feels<20)return'Very cold'; if(feels<40)return'Cold'; if(feels<55)return'Cool'; if(feels<70)return'Comfortable'; if(feels<85)return'Warm'; return'Hot' }
 const TEMP_STOPS=[[32,'#7dd3fc'],[40,'#2dd4bf'],[50,'#4ade80'],[60,'#a3e635'],[70,'#facc15'],[85,'#fb923c'],[95,'#f4511e'],[100,'#dc2626']]
 function tempColor(t){
@@ -81,11 +100,11 @@ function WeatherIcon({code,isDay,size=120}){
       {kind==='clear' && (isDay ? <Sun cx={60} cy={56} r={24} rays/> : <Moon cx={60} cy={56}/>)}
       {kind==='mainly-clear' && <>{isDay ? <Sun cx={46} cy={46} r={20} rays/> : <Moon cx={44} cy={44} scale={0.9}/>}<Cloud cx={72} cy={86} scale={0.62}/></>}
       {kind==='partly' && <>{isDay ? <Sun cx={34} cy={32} r={14} rays/> : <Moon cx={34} cy={32} scale={0.62}/>}<Cloud cx={64} cy={76} scale={0.78}/></>}
-      {kind==='overcast' && <Cloud cx={60} cy={62} scale={1.02} dark/>}
-      {kind==='fog' && <><Cloud cx={60} cy={44} scale={0.95} dark className="wx-cloud-soft"/>{[84,95,106].map((y,i)=><line key={y} className="wx-fog-line" style={{animationDelay:`${i*0.7}s`}} x1={30+i*6} y1={y} x2={90-i*6} y2={y} stroke="#e2e8f0" strokeWidth="5" strokeLinecap="round"/>)}</>}
-      {(kind==='drizzle'||kind==='rain') && <><Cloud cx={60} cy={42} scale={0.95} dark className="wx-cloud-soft"/>{[36,52,68,84].map((x,i)=><line key={x} className="wx-drop" style={{animationDelay:`${i*0.28}s`}} x1={x} y1={76} x2={x-4} y2={90} stroke="#7dd3fc" strokeWidth="5" strokeLinecap="round"/>)}</>}
-      {kind==='snow' && <><Cloud cx={60} cy={42} scale={0.95} dark className="wx-cloud-soft"/>{[36,54,72,86].map((x,i)=><circle key={x} className="wx-flake" style={{animationDelay:`${i*0.55}s`}} cx={x} cy={84} r="4" fill="#ffffff"/>)}</>}
-      {kind==='thunder' && <><Cloud cx={60} cy={42} scale={0.95} dark className="wx-cloud-soft"/><polygon className="wx-bolt" points="62,68 45,94 58,94 50,112 76,84 61,84 72,68" fill="#facc15" stroke="#eab308" strokeWidth="1.5" strokeLinejoin="round"/></>}
+      {kind==='overcast' && <Cloud cx={60} cy={62} scale={0.9} dark/>}
+      {kind==='fog' && <><Cloud cx={60} cy={44} scale={0.88} dark className="wx-cloud-soft"/>{[84,95,106].map((y,i)=><line key={y} className="wx-fog-line" style={{animationDelay:`${i*0.7}s`}} x1={30+i*6} y1={y} x2={90-i*6} y2={y} stroke="#e2e8f0" strokeWidth="5" strokeLinecap="round"/>)}</>}
+      {(kind==='drizzle'||kind==='rain') && <><Cloud cx={60} cy={42} scale={0.88} dark className="wx-cloud-soft"/>{[36,52,68,84].map((x,i)=><line key={x} className="wx-drop" style={{animationDelay:`${i*0.28}s`}} x1={x} y1={76} x2={x-4} y2={90} stroke="#7dd3fc" strokeWidth="5" strokeLinecap="round"/>)}</>}
+      {kind==='snow' && <><Cloud cx={60} cy={42} scale={0.88} dark className="wx-cloud-soft"/>{[36,54,72,86].map((x,i)=><circle key={x} className="wx-flake" style={{animationDelay:`${i*0.55}s`}} cx={x} cy={84} r="4" fill="#ffffff"/>)}</>}
+      {kind==='thunder' && <><Cloud cx={60} cy={42} scale={0.88} dark className="wx-cloud-soft"/><polygon className="wx-bolt" points="62,68 45,94 58,94 50,112 76,84 61,84 72,68" fill="#facc15" stroke="#eab308" strokeWidth="1.5" strokeLinejoin="round"/></>}
     </svg>
   )
 }
@@ -275,21 +294,124 @@ function WindCompass({deg}){
   )
 }
 
+
+function DayDetail({day,index,placeName,hours,alerts,nowTime,prevDay,nextDay,onBack,onSelect}){
+  const warnings=warningsFor(day)
+  const dayAlerts=alertsForDay(alerts,day.date)
+  const peak=hours.reduce((best,h)=>(h.precipProb??0)>(best?.precipProb??-1)?h:best,hours[0])
+  const daylightMins=day.sunrise&&day.sunset?minutesOf(day.sunset)-minutesOf(day.sunrise):null
+  const moon=moonInfo(`${day.date}T12:00`)
+  const uvMeta=uvInfo(day.uvMax)
+  const summary=`${labelFor(day.weatherCode)} with a high of ${Math.round(day.highF)}° and a low of ${Math.round(day.lowF)}°.${peak&&(peak.precipProb??0)>=30?` Precipitation is most likely around ${hourLabel(peak.time)} at ${Math.round(peak.precipProb)}%.`:' Staying mostly dry.'}`
+  const tiles=[
+    {title:'Precipitation',big:day.precipProbMax!=null?`${Math.round(day.precipProbMax)}%`:'—',sub:day.precipAmountIn!=null&&day.precipAmountIn>0?`${day.precipAmountIn.toFixed(2)}″ of ${day.precipKind}`:'No accumulation expected'},
+    {title:'Wind',big:day.windMaxMph!=null?`Up to ${Math.round(day.windMaxMph)} mph`:'—',sub:day.windGustMph!=null?`Gusts up to ${Math.round(day.windGustMph)} mph`:'—'},
+    {title:'Humidity',big:day.humidity!=null?`${Math.round(day.humidity)}%`:'—',sub:'Daily average'},
+    {title:'UV Index',big:day.uvMax!=null?`${Math.round(day.uvMax)} ${uvMeta.label}`:'—',sub:'Daily maximum'},
+    {title:'Sunrise',big:timeLabel(day.sunrise),sub:dateLabel(day.date)},
+    {title:'Sunset',big:timeLabel(day.sunset),sub:dateLabel(day.date)},
+    {title:'Daylight',big:daylightMins!=null?`${Math.floor(daylightMins/60)}h ${daylightMins%60}m`:'—',sub:'Sunrise to sunset'},
+    {title:'Moon',big:moon.name,sub:`${Math.round(moon.illumination*100)}% lit`}
+  ]
+  return (
+    <main className="wx-rise day-detail">
+      <button type="button" className="back-btn" onClick={onBack}>‹ Back to forecast</button>
+      <section className="hero day-detail-hero">
+        <p className="day-detail-place">◎ {placeName}</p>
+        <h1>{index===0?'Today':fullDayLabel(day.date).split(',')[0]}</h1>
+        <p className="day-detail-date">{fullDayLabel(day.date)}</p>
+        <div className="hero-main">
+          <WeatherIcon code={day.weatherCode} isDay size={150}/>
+          <div className="day-detail-temps"><strong>{Math.round(day.highF)}°</strong><span> / {Math.round(day.lowF)}°</span></div>
+        </div>
+        <p className="hero-condition">{labelFor(day.weatherCode)}</p>
+        <p className="day-detail-summary">{summary}</p>
+        {dayAlerts.map((a,i)=>(
+          <div key={i} className="alert-box">
+            <strong>⚠ {a.event||'Weather alert'}</strong>
+            {a.headline && <p>{a.headline}</p>}
+            {a.ends && <p className="alert-until">Until {dateLabel(a.ends.slice(0,10))} at {timeLabel(a.ends.slice(0,16))}</p>}
+          </div>
+        ))}
+        {warnings.length>0 && (
+          <div className="warning-row">
+            {warnings.map((w)=><span key={w} className="daily-warning">⚠ {w}</span>)}
+          </div>
+        )}
+      </section>
+
+      <section className="wx-rise section" style={{animationDelay:'0.08s'}}>
+        <div className="section-head">
+          <h2>Hour by Hour</h2>
+          <span className="section-note">{dayLabel(day.date)} {dateLabel(day.date)}</span>
+        </div>
+        <div className="panel hourly-panel">
+          <div className="hourly-scroll">
+            <div className="hourly-row">
+              {hours.map((h)=>{
+                const isNow=nowTime&&h.time.slice(0,13)===nowTime.slice(0,13)
+                return (
+                  <div key={h.time} className={`hour-card${isNow?' hour-now':''}`}>
+                    <span className="hour-time">{isNow?'Now':hourLabel(h.time)}</span>
+                    <WeatherIcon code={h.weatherCode} isDay={h.isDay} size={64}/>
+                    <span className="hour-condition">{labelFor(h.weatherCode)}</span>
+                    <span className="hour-temp">{Math.round(h.tempF)}°</span>
+                    <span className="hour-feels">Feels {Math.round(h.feelsLikeF)}°</span>
+                    <div className="hour-precip-block">
+                      <span className="hour-precip">💧 {Math.round(h.precipProb??0)}%</span>
+                      <span className="hour-precip-track" aria-hidden="true">
+                        <span className="hour-precip-fill" style={{width:`${Math.round(h.precipProb??0)}%`}}/>
+                      </span>
+                      <span className="hour-precip-note">{h.windMph!=null?`≋ ${Math.round(h.windMph)} mph`:' '}</span>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <Section title="Day Details" delay={0.16}>
+        <div className="detail-grid">
+          {tiles.map((tile)=>(
+            <div key={tile.title} className="detail-tile">
+              <p className="detail-label">{tile.title}</p>
+              <p className="detail-big">{tile.big}</p>
+              <p className="detail-sub">{tile.sub}</p>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <div className="day-nav">
+        {prevDay?<button type="button" onClick={()=>onSelect(prevDay.date)}>‹ {dayLabel(prevDay.date)} {dateLabel(prevDay.date)}</button>:<span/>}
+        {nextDay?<button type="button" onClick={()=>onSelect(nextDay.date)}>{dayLabel(nextDay.date)} {dateLabel(nextDay.date)} ›</button>:<span/>}
+      </div>
+    </main>
+  )
+}
+
 async function fetchWeather(place){
   const params=new URLSearchParams({
     latitude:String(place.latitude), longitude:String(place.longitude),
     current:'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m',
-    hourly:'temperature_2m,precipitation_probability,weather_code,is_day,uv_index,relative_humidity_2m',
+    hourly:'temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,is_day,uv_index,relative_humidity_2m,wind_speed_10m,wind_gusts_10m',
     daily:'weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,precipitation_sum,snowfall_sum,wind_speed_10m_max,wind_gusts_10m_max',
     temperature_unit:'fahrenheit', wind_speed_unit:'mph', precipitation_unit:'inch', timezone:'auto', forecast_days:'7'
   })
-  const [wxRes,airRes]=await Promise.all([
+  const [wxRes,airRes,alertRes]=await Promise.all([
     fetch(`https://api.open-meteo.com/v1/forecast?${params}`),
-    fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${place.latitude}&longitude=${place.longitude}&current=us_aqi&timezone=auto`).catch(()=>null)
+    fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${place.latitude}&longitude=${place.longitude}&current=us_aqi&timezone=auto`).catch(()=>null),
+    fetch(`https://api.weather.gov/alerts/active?point=${place.latitude},${place.longitude}`,{headers:{Accept:'application/geo+json'}}).catch(()=>null)
   ])
   if(!wxRes.ok) throw new Error('The weather didn’t load. Tap Retry to try again.')
   const wx=await wxRes.json()
   const air=airRes&&airRes.ok?await airRes.json().catch(()=>null):null
+  const alertJson=alertRes&&alertRes.ok?await alertRes.json().catch(()=>null):null
+  const alerts=(alertJson?.features??[]).map((f)=>f.properties).filter(Boolean)
+    .map((p)=>({event:p.event,headline:p.headline,severity:p.severity,onset:p.onset||p.effective,ends:p.ends||p.expires}))
+    .filter((a)=>a.event||a.headline)
   const c=wx.current
   const hourKey=c.time.slice(0,13)
   let start=wx.hourly.time.findIndex((t)=>t.slice(0,13)===hourKey)
@@ -298,6 +420,17 @@ async function fetchWeather(place){
     time, tempF:wx.hourly.temperature_2m[start+i], precipProb:wx.hourly.precipitation_probability?.[start+i]??0,
     weatherCode:wx.hourly.weather_code[start+i], isDay:wx.hourly.is_day[start+i]===1
   }))
+  const dayHours={}
+  wx.hourly.time.forEach((time,i)=>{
+    const date=time.slice(0,10)
+    ;(dayHours[date]=dayHours[date]||[]).push({
+      time, tempF:wx.hourly.temperature_2m[i], feelsLikeF:wx.hourly.apparent_temperature?.[i]??wx.hourly.temperature_2m[i],
+      precipProb:wx.hourly.precipitation_probability?.[i]??0, precipIn:wx.hourly.precipitation?.[i]??0,
+      weatherCode:wx.hourly.weather_code[i], isDay:wx.hourly.is_day[i]===1,
+      humidity:wx.hourly.relative_humidity_2m?.[i]??null, uv:wx.hourly.uv_index?.[i]??null,
+      windMph:wx.hourly.wind_speed_10m?.[i]??null, windGustMph:wx.hourly.wind_gusts_10m?.[i]??null
+    })
+  })
   const humidityByDate={}
   wx.hourly.time.forEach((time,i)=>{ const date=time.slice(0,10); const v=wx.hourly.relative_humidity_2m?.[i]; if(v!=null){ (humidityByDate[date]=humidityByDate[date]||[]).push(v) } })
   const daily=wx.daily.time.map((date,i)=>({
@@ -313,7 +446,7 @@ async function fetchWeather(place){
     current:{ time:c.time, tempF:c.temperature_2m, feelsLikeF:c.apparent_temperature, humidity:c.relative_humidity_2m,
       isDay:c.is_day===1, precipitationIn:c.precipitation??0, weatherCode:c.weather_code, pressureHpa:c.pressure_msl,
       windMph:c.wind_speed_10m, windDirectionDeg:c.wind_direction_10m, windGustMph:c.wind_gusts_10m },
-    hourly, daily,
+    hourly, daily, dayHours, alerts,
     uvNow:wx.hourly.uv_index?.[start]??null, uvMaxToday:daily[0]?.uvMax??null,
     aqi:air?.current?.us_aqi??null
   }
@@ -328,6 +461,7 @@ export default function App(){
   const [results,setResults]=useState(null)
   const [searching,setSearching]=useState(false)
   const [searchError,setSearchError]=useState(null)
+  const [selectedDate,setSelectedDate]=useState(null)
   const requestId=useRef(0)
 
   const load=useCallback(async(nextPlace)=>{
@@ -362,8 +496,11 @@ export default function App(){
   }
   function choose(result){
     const next={placeName:result.region?`${result.name}, ${result.region}`:result.name,latitude:result.latitude,longitude:result.longitude}
-    setPlace(next); setResults(null); setQuery(''); load(next)
+    setPlace(next); setResults(null); setQuery(''); setSelectedDate(null); load(next)
   }
+
+  function openDay(date){ setSelectedDate(date); window.scrollTo(0,0) }
+  function closeDay(){ setSelectedDate(null); window.scrollTo(0,0) }
 
   const current=data?.current
   const sky=current?skyFor(current.weatherCode,current.isDay):skyFor(0,true)
@@ -376,6 +513,8 @@ export default function App(){
   const maxPrecip=Math.max(...hourly.map((h)=>h.precipProb??0),0)
   const peakPrecip=hourly.reduce((best,h)=>(h.precipProb??0)>(best?.precipProb??-1)?h:best,hourly[0])
   const daily=data?.daily??[]
+  const selectedIndex=daily.findIndex((d)=>d.date===selectedDate)
+  const selectedDay=selectedIndex>=0?daily[selectedIndex]:null
   const dailyRange=daily.flatMap((d)=>[d.highF,d.lowF]).filter((v)=>v!=null)
   const rangeMin=Math.min(...dailyRange,0)-4, rangeMax=Math.max(...dailyRange,1)+4
   const dx=(i)=>44+i/Math.max(1,daily.length-1)*512
@@ -429,7 +568,7 @@ export default function App(){
           </div>
         )}
 
-        {data && current && (
+        {data && current && !selectedDay && (
           <main>
             <section className="wx-rise hero">
               <div className="hero-place">
@@ -446,6 +585,12 @@ export default function App(){
               </div>
               <p className="hero-condition">{labelFor(current.weatherCode)}</p>
               <p className="hero-feels">Feels like {round(current.feelsLikeF)}°{daily[0]?.highF!=null&&daily[0]?.lowF!=null?` · ${dayLabel(daily[0].date)} H ${round(daily[0].highF)}° / L ${round(daily[0].lowF)}°`:''}</p>
+              {(data.alerts??[]).slice(0,2).map((a,i)=>(
+                <div key={i} className="alert-box">
+                  <strong>⚠ {a.event||'Weather alert'}</strong>
+                  {a.headline && <p>{a.headline}</p>}
+                </div>
+              ))}
             </section>
 
             <Section title="At a Glance" delay={0.04} bare>
@@ -499,26 +644,32 @@ export default function App(){
                 <span><span className="legend-line low-line"/>Low</span>
                 <span><span className="legend-dot"/>Now, {round(current.tempF)}°</span>
               </div>
-              <svg viewBox="0 0 600 205" className="chart chart-narrow" role="img" aria-label="Daily highs and lows">
+              <svg viewBox="0 0 600 205" className="chart chart-narrow daily-chart" role="img" aria-label="Daily highs and lows">
                 <path d={smoothPath(highPts)} fill="none" stroke="#fb923c" strokeWidth="1.75" strokeLinecap="round"/>
                 <path d={smoothPath(lowPts)} fill="none" stroke="#7dd3fc" strokeWidth="1.75" strokeLinecap="round"/>
                 {highPts.map((p)=>(<g key={`h${p.d.date}`}><circle cx={p.x} cy={p.y} r="3.5" fill="#fb923c" stroke="#fff" strokeWidth="1.5"/><text x={p.x} y={p.y-11} textAnchor="middle" fontSize="13" fontWeight="700" fill="#fdba74">{round(p.d.highF)}°</text></g>))}
-                {lowPts.map((p)=>(<g key={`l${p.d.date}`}><circle cx={p.x} cy={p.y} r="3.5" fill="#7dd3fc" stroke="#fff" strokeWidth="1.5"/><text x={p.x} y={p.y+20} textAnchor="middle" fontSize="13" fontWeight="700" fill="#bae6fd">{round(p.d.lowF)}°</text></g>))}
+                {lowPts.map((p)=>(<g key={`l${p.d.date}`}><circle cx={p.x} cy={p.y} r="3.5" fill="#7dd3fc" stroke="#fff" strokeWidth="1.5"/><text x={p.x} y={p.y+23} textAnchor="middle" fontSize="13" fontWeight="700" fill="#bae6fd">{round(p.d.lowF)}°</text></g>))}
                 <circle cx={dx(0)} cy={dy(current.tempF)} r="5" fill="#fff" stroke="#475569" strokeWidth="2"/>
                 <text x={dx(0)} y={dy(current.tempF)-12} textAnchor="middle" fontSize="12.5" fontWeight="700" fill="#fff">{round(current.tempF)}°</text>
                 {daily.map((d,i)=><text key={d.date} x={dx(i)} y="198" textAnchor="middle" fontSize="13" fill="var(--muted)">{dayLabel(d.date)}</text>)}
+                {daily.map((d,i)=><rect key={`hit${d.date}`} x={dx(i)-42} y="0" width="84" height="205" fill="transparent" style={{cursor:'pointer'}} onClick={()=>openDay(d.date)}><title>{`${dayLabel(d.date)} ${dateLabel(d.date)} details`}</title></rect>)}
               </svg>
             </Section>
 
             <section className="wx-rise section" style={{animationDelay:'0.24s'}}>
-              <h2>Daily</h2>
+              <div className="section-head">
+                <h2>Daily</h2>
+                <span className="section-note">Tap a day for details</span>
+              </div>
               <div className="daily-list">
                 {daily.map((d,i)=>{
                   const prob=d.precipProbMax==null?null:Math.round(d.precipProbMax)
                   const precipText=prob==null?null:prob===0?'Dry':`${prob}%${d.precipAmountIn!=null?` · ${d.precipAmountIn.toFixed(2)}″ ${d.precipKind}`:''}`
                   const windText=d.windGustMph!=null&&d.windGustMph>=35?`gusts up to ${Math.round(d.windGustMph)} mph`:d.windMaxMph!=null?`up to ${Math.round(d.windMaxMph)} mph`:null
+                  const warnings=warningsFor(d)
+                  const dayAlerts=alertsForDay(data.alerts,d.date)
                   return (
-                    <div key={d.date} className={`daily-row${i>0?' daily-border':''}`}>
+                    <button key={d.date} type="button" className={`daily-row daily-button${i>0?' daily-border':''}`} onClick={()=>openDay(d.date)} aria-label={`${i===0?'Today':dayLabel(d.date)} ${dateLabel(d.date)} details`}>
                       <div className="daily-main">
                         <div className="daily-day">
                           <p>{i===0?'Today':dayLabel(d.date)}</p>
@@ -527,13 +678,16 @@ export default function App(){
                         <WeatherIcon code={d.weatherCode} isDay size={54}/>
                         <p className="daily-label">{labelFor(d.weatherCode)}</p>
                         <p className="daily-temps">{d.lowF!=null&&d.highF!=null?<><strong>{round(d.highF)}°</strong><span> / {round(d.lowF)}°</span></>:<span>now {round(current.tempF)}°</span>}</p>
+                        <span className="daily-chevron" aria-hidden="true">›</span>
                       </div>
                       <div className="daily-meta">
+                        {dayAlerts.map((a,j)=><span key={j} className="daily-alert">⚠ {a.event||'Weather alert'}</span>)}
+                        {warnings.map((w)=><span key={w} className="daily-warning">⚠ {w}</span>)}
                         {precipText && <span>☂ {precipText}</span>}
                         {windText && <span>≋ {windText}</span>}
                         {d.humidity!=null && <span>💧 {Math.round(d.humidity)}% humidity</span>}
                       </div>
-                    </div>
+                    </button>
                   )
                 })}
               </div>
@@ -618,6 +772,21 @@ export default function App(){
               <p><a href="https://www.rainviewer.com/api/weather-maps-api.html" target="_blank" rel="noopener">Weather Maps API</a></p>
             </footer>
           </main>
+        )}
+
+        {data && current && selectedDay && (
+          <DayDetail
+            day={selectedDay}
+            index={selectedIndex}
+            placeName={data.placeName}
+            hours={data.dayHours?.[selectedDay.date]??[]}
+            alerts={data.alerts??[]}
+            nowTime={current.time}
+            prevDay={daily[selectedIndex-1]??null}
+            nextDay={daily[selectedIndex+1]??null}
+            onBack={closeDay}
+            onSelect={openDay}
+          />
         )}
       </div>
     </div>
