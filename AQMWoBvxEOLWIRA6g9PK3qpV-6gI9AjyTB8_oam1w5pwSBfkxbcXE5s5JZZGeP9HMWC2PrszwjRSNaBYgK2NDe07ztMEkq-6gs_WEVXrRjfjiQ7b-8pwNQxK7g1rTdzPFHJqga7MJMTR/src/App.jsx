@@ -374,6 +374,7 @@ export default function App(){
   const temps=hourly.map((h)=>h.tempF)
   const minTemp=temps.length?Math.min(...temps):0, maxTemp=temps.length?Math.max(...temps):1
   const maxPrecip=Math.max(...hourly.map((h)=>h.precipProb??0),0)
+  const peakPrecip=hourly.reduce((best,h)=>(h.precipProb??0)>(best?.precipProb??-1)?h:best,hourly[0])
   const daily=data?.daily??[]
   const dailyRange=daily.flatMap((d)=>[d.highF,d.lowF]).filter((v)=>v!=null)
   const rangeMin=Math.min(...dailyRange,0)-4, rangeMax=Math.max(...dailyRange,1)+4
